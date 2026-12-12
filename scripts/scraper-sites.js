@@ -51,7 +51,7 @@ PLUGIN = {
     capabilities: ["scraper_sites"],
 };
 
-var VERSION = 10;
+var VERSION = 11;
 
 var SITES = [
     { name: "AfterDark", language: "en", enabled: false, note: "baseUrl not yet known - fill in before enabling.", baseUrl: "", extra: { logo: "https://images2.imgbox.com/f5/45/6Es7LVQ6_o.png" } },
@@ -158,6 +158,50 @@ var SITES = [
     { name: "AniZone", language: "en", enabled: true, baseUrl: "https://anizone.to", anime: true },
     { name: "ANV", language: "en", enabled: true, baseUrl: "https://anv.to", anime: true },
     { name: "123Anime", language: "en", enabled: true, baseUrl: "https://123animehub.cc", anime: true },
+
+    // The rest of the current source list (the 1.0.8 extras and Dec 2026 batch, plus the sources
+    // that came back after the first audit). The compiled parsers exist; these entries are what
+    // make them reachable. Names match the providers' own names exactly.
+    { name: "Cinejoy", language: "en", enabled: true, baseUrl: "https://cinejoy.pk" },
+    { name: "Vidly", language: "en", enabled: true, baseUrl: "https://vidly.pro" },
+    { name: "FSOnline", language: "ro", enabled: true, baseUrl: "https://www3.fsonline.app" },
+    { name: "Castle", language: "en", enabled: true, baseUrl: "https://api.hlowb.com" },
+    { name: "NetPlayz", language: "en", enabled: true, baseUrl: "https://api.hwnou.com" },
+    { name: "MeowTV", language: "en", enabled: true, baseUrl: "https://api.meowtv.ru" },
+    { name: "CinemaArmy", language: "en", enabled: true, baseUrl: "https://cinema.army" },
+    { name: "VidZee", language: "en", enabled: true, baseUrl: "https://core.vidzee.wtf" },
+    { name: "YaStream", language: "en", enabled: true, baseUrl: "https://yastream.tamthai.de" },
+    { name: "LMScript", language: "en", enabled: true, baseUrl: "https://lmscript.xyz" },
+    { name: "VidQueen", language: "en", enabled: true, baseUrl: "https://api.vidqueen.st" },
+    { name: "Hexa", language: "en", enabled: true, baseUrl: "https://theemoviedb.hexa.su" },
+    { name: "CineSrc", language: "en", enabled: true, baseUrl: "https://cinesrc.st" },
+    { name: "Torrentio", language: "en", enabled: true, baseUrl: "https://s.torrentio.to" },
+    { name: "StreamRip", language: "en", enabled: true, baseUrl: "https://streamrip.fun" },
+    { name: "Rivo", language: "en", enabled: true, baseUrl: "https://f.rivo.st" },
+    { name: "VidRock", language: "en", enabled: true, baseUrl: "https://vidrock.net" },
+    { name: "MoveNerds", language: "en", enabled: true, baseUrl: "https://api.movenerds.space" },
+    { name: "IQSmart", language: "en", enabled: true, baseUrl: "https://streams.iqsmartgames.com" },
+    { name: "Fireflix", language: "en", enabled: true, baseUrl: "https://fireflixplayer.pages.dev" },
+    { name: "NetMirror", language: "en", enabled: true, baseUrl: "https://net79.cc" },
+    { name: "Shegu", language: "en", enabled: true, baseUrl: "https://downloads.shegu.st" },
+    { name: "InsertUnit", language: "ru", enabled: true, baseUrl: "https://api.insertunit.ws" },
+    { name: "BikiniFlix", language: "en", enabled: true, baseUrl: "https://media.bikiniflix.xyz" },
+    { name: "4Movies", language: "en", enabled: true, baseUrl: "https://4movie.in" },
+    { name: "HDHub", language: "en", enabled: true, baseUrl: "https://hdhub.thevolecitor.qzz.io" },
+    { name: "Cinezo", language: "en", enabled: true, baseUrl: "https://punkflix.net" },
+    { name: "Cyneva", language: "en", enabled: true, baseUrl: "https://api.cyneva.space" },
+    { name: "StreamlyFun", language: "en", enabled: true, baseUrl: "https://www.streamlyfun.in" },
+    { name: "ReeFlix", language: "en", enabled: true, baseUrl: "https://reeflix.st" },
+    { name: "Play4u", language: "en", enabled: true, baseUrl: "https://play4u.org" },
+    { name: "CinemaOS", language: "en", enabled: true, baseUrl: "https://cinemaos.live" },
+    { name: "Vidy", language: "en", enabled: true, baseUrl: "https://api.wecollege.net" },
+    { name: "XPass", language: "en", enabled: true, baseUrl: "https://play.xpass.top" },
+    { name: "FusionMovies", language: "en", enabled: true, baseUrl: "https://www4.fusionmovies.to" },
+    { name: "Hicine", language: "en", enabled: true, baseUrl: "https://api.hicine.sbs" },
+    { name: "4KHDHub", language: "en", enabled: true, baseUrl: "https://4khdhub.click" },
+    { name: "Vegamovies", language: "en", enabled: true, baseUrl: "https://vegamovies.latino" },
+    { name: "SubSL", language: "en", enabled: true, baseUrl: "https://subsl.top" },
+    { name: "Tattooin", language: "ru", enabled: true, baseUrl: "https://tattooin.ru" },
 ];
 
 // The host reads this back as a JSON string: it crosses the bridge once, deterministically,
