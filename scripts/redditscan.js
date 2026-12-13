@@ -427,8 +427,13 @@ function fetchPostsRss(posts, urlSet, deadline, sub, ua) {
         var status = (resp && resp.status) || 0;
         if (pages === 1) firstStatus = status;
         if (status < 200 || status >= 300) {
-            host.log("reddit: RSS status=" + status + " page=" + pages
-                + " body=" + ((resp.body || "").substring(0, 1200).replace(/\s+/g, " ")));
+            host.log("reddit: RSS status=" + status + " page=" + pages);
+            // host.log lines are capped at 200 chars, so a refusal body is logged in
+            // chunks - the feed error title sits past the first chunk.
+            var errBody = (resp.body || "").replace(/\s+/g, " ");
+            for (var off = 0; off < Math.min(errBody.length, 1200); off += 150) {
+                host.log("reddit: RSS body[" + off + "]=" + errBody.substring(off, off + 150));
+            }
             break;
         }
         var entries = parseRssEntries(resp.body || "");
