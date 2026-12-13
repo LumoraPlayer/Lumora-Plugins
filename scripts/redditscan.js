@@ -12,14 +12,24 @@ PLUGIN = {
 };
 
 var SUBREDDIT = "IPTV_ZONENEW";
-var CLIENT_IDS = ["ohXpoqrZYub1kg", "NOe2iKrPPzwscA"];
-var OAUTH_UA = "RedditScanPlugin/1.0";
-// The JSON/OAuth listing is the primary path, but Reddit has been answering the installed-client
-// grant with 403 while the public Atom feed still serves the same newest-first posts. Keep the
-// browser-shaped UA for the feed: it is a web endpoint, not the API, and Reddit's bot filter
-// rejects the API UA there.
+// Fallback subreddits, scanned in order only while every earlier one produced nothing at all
+// (all listings blocked/dead). VySeTv scans the same set the same way.
+var SUBREDDITS = ["IPTV_ZONENEW", "FreeIPTV", "iptvguru", "IPTVfree"];
+var CLIENT_IDS = ["ohXpoqrZYub1kg", "NOe2iKrPPzwscA", "JrPdG8Z6dkWNxA"];
+// Reddit's API rules require the documented UA shape - "<platform>:<app>:<version>
+// (by /u/<username>)" - and a bare "App/1.0" string is treated as an unregistered bot:
+// the token endpoint answers it, then every listing comes back 403. (Comparing against
+// VySeTv, whose identical installed-client calls succeed with this format.)
+var OAUTH_UA = "android:com.lumora.redditscanner:1.0 (by /u/LumoraPlayer)";
+// The JSON/OAuth listing is the primary path, but Reddit may answer it with 403 (a
+// throttled client id, an unregistered UA, a flagged network) while the public Atom feed
+// still serves the same newest-first posts. The feed is tried first with the same API UA
+// (VySeTv calls it that way), and with the browser-shaped UA only if that is refused - a
+// web endpoint answer can differ by UA, so both shapes get one attempt before giving up.
 var RSS_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-var RSS_URL = "https://www.reddit.com/r/" + SUBREDDIT + "/new/.rss?limit=100";
+function rssUrlFor(sub) {
+    return "https://www.reddit.com/r/" + sub + "/new/.rss?limit=100";
+}
 // HTTP status of the last OAuth listing attempt, so discover() can say "blocked" instead of the
 // old indistinguishable "No paste links found" when Reddit refuses both paths.
 var lastOAuthListingStatus = 0;
@@ -83,31 +93,43 @@ var MAX_ONLINE_REGEX = /MaxOnline:\s*(\d+)/i;
 
 // ── Reddit scanning ──
 
+// Which client id minted the current token. A listing answered 401/403 (a throttled or
+// burned client id) rotates the mint to the next id instead of re-trying the same one.
+var oauthClientIdx = 0;
+
 function getOAuthToken() {
     for (var i = 0; i < CLIENT_IDS.length; i++) {
+        var idx = (oauthClientIdx + i) % CLIENT_IDS.length;
         try {
-            var auth = host.base64Encode(CLIENT_IDS[i] + ":");
+            var auth = host.base64Encode(CLIENT_IDS[idx] + ":");
             var body = "grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client&device_id=DO_NOT_TRACK_THIS_DEVICE";
             var resp = host.httpPost("https://www.reddit.com/api/v1/access_token", body, {
                 "User-Agent": OAUTH_UA,
                 "Authorization": "Basic " + auth,
                 "Content-Type": "application/x-www-form-urlencoded",
             }, REDDIT_TIMEOUT_MS);
-            host.log("reddit: oauth[" + i + "] status=" + resp.status + " len=" + (resp.body||"").length);
+            host.log("reddit: oauth[" + idx + "] status=" + resp.status + " len=" + (resp.body||"").length);
             if (resp.status >= 200 && resp.status < 300) {
                 var json = JSON.parse(resp.body);
                 if (json.access_token) {
-                    host.log("reddit: oauth[" + i + "] TOKEN_OK");
+                    oauthClientIdx = idx;
+                    host.log("reddit: oauth[" + idx + "] TOKEN_OK");
                     return json.access_token;
                 }
                 host.log("reddit: oauth response had no access_token: " + resp.body.substring(0,200));
             }
         } catch (e) {
-            host.log("reddit: oauth[" + i + "] threw: " + (e.message || e));
+            host.log("reddit: oauth[" + idx + "] threw: " + (e.message || e));
         }
     }
     host.log("reddit: oauth ALL FAILED");
     return null;
+}
+
+/** Drops the current token's client id and mints a fresh token from the next one. */
+function rotateOAuthToken() {
+    oauthClientIdx = (oauthClientIdx + 1) % CLIENT_IDS.length;
+    return getOAuthToken();
 }
 
 /** A reddit API GET, bounded by REDDIT_TIMEOUT_MS - a stalled listing or comment response must
@@ -196,8 +218,8 @@ function scrapeCommentTree(jsonStr, urlSet) {
  *  work), SKIP_COMMENTS_WHEN_SELFTEXT_HAS_PASTES (one request not spent on reactions per
  *  paste-bearing post), and MAX_COMMENT_429 (reddit rate-limiting the client means the rest
  *  would come back empty too). */
-function fetchPostsOAuth(token, posts, urlSet, deadline) {
-    var baseUrl = "https://oauth.reddit.com/r/" + SUBREDDIT + "/new?limit=100&sort=new&raw_json=1";
+function fetchPostsOAuth(token, posts, urlSet, deadline, sub) {
+    var baseUrl = "https://oauth.reddit.com/r/" + (sub || SUBREDDIT) + "/new?limit=100&sort=new&raw_json=1";
     var pageUrl = baseUrl;
     var now = Date.now();
     var kept = 0, ignored = 0, pages = 0, stoppedAtEdge = false;
@@ -370,8 +392,8 @@ function parseRssEntries(xml) {
  * `after` is the last entry's fullname, so the feed pages the same way the JSON listing did.
  * A page with no post inside MAX_AGE_MS ends the walk: older pages only get older.
  */
-function fetchPostsRss(posts, urlSet, deadline) {
-    var pageUrl = RSS_URL;
+function fetchPostsRss(posts, urlSet, deadline, sub, ua) {
+    var pageUrl = rssUrlFor(sub || SUBREDDIT);
     var now = Date.now();
     var pages = 0, kept = 0, ignored = 0, fetched = 0, budgetHit = false, firstStatus = 0;
     var seen = {};
@@ -379,7 +401,7 @@ function fetchPostsRss(posts, urlSet, deadline) {
         if (Date.now() >= deadline) { budgetHit = true; break; }
         pages++;
         var resp = host.httpGet(pageUrl, {
-            "User-Agent": RSS_UA,
+            "User-Agent": ua || RSS_UA,
             "Accept": "application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.8",
         }, REDDIT_TIMEOUT_MS);
         var status = (resp && resp.status) || 0;
@@ -416,7 +438,7 @@ function fetchPostsRss(posts, urlSet, deadline) {
         if (freshOnPage === 0) break;
         var lastFullname = entries[entries.length - 1].fullname;
         pageUrl = lastFullname
-            ? RSS_URL + "&after=" + encodeURIComponent(lastFullname) + "&count=" + fetched
+            ? rssUrlFor(sub || SUBREDDIT) + "&after=" + encodeURIComponent(lastFullname) + "&count=" + fetched
             : null;
     }
     host.log("reddit: fetchPostsRss - pages=" + pages + " kept=" + kept + " ignored=" + ignored
@@ -434,15 +456,41 @@ function redditScan() {
         // Measured from before the token fetch: the whole scan phase (OAuth, listings, comment
         // batches, RSS fallback) shares one wall-clock budget so provider testing gets the rest.
         var deadline = Date.now() + SCAN_BUDGET_MS;
-        var token = getOAuthToken();
-        if (token) fetchPostsOAuth(token, posts, urlSet, deadline);
-        // Reddit has answered the OAuth listing with 403 for every installed-client app; the
-        // public feed still works. Only fall back when the API produced nothing, so a healthy
-        // OAuth run never pays for a second listing.
-        if (posts.length === 0) {
-            host.reportProgress("Reddit API unavailable - trying the public RSS feed…");
-            var rss = fetchPostsRss(posts, urlSet, deadline);
-            rssStatus = rss.status;
+        for (var s = 0; s < SUBREDDITS.length; s++) {
+            if (posts.length > 0) break;
+            if (Date.now() >= deadline) break;
+            var sub = SUBREDDITS[s];
+            if (s > 0) host.log("reddit: trying fallback subreddit r/" + sub);
+            var token = getOAuthToken();
+            if (token) {
+                fetchPostsOAuth(token, posts, urlSet, deadline, sub);
+                // A 401/403 listing with a minted token usually means this client id is
+                // throttled/burned (the token endpoint itself happily answers). Rotate to
+                // the next client id and retry the listing once before falling to RSS -
+                // the same recovery VySeTv applies by dropping its cached token on 403.
+                if (posts.length === 0 &&
+                    (lastOAuthListingStatus === 401 || lastOAuthListingStatus === 403) &&
+                    Date.now() < deadline) {
+                    var rotated = rotateOAuthToken();
+                    if (rotated) {
+                        lastOAuthListingStatus = 0;
+                        fetchPostsOAuth(rotated, posts, urlSet, deadline, sub);
+                    }
+                }
+            }
+            // Reddit may answer the OAuth listing with 403 for every installed-client app;
+            // the public feed is the fallback. Try it with the API UA first (the shape
+            // VySeTv uses), then with a browser UA - the feed is a web endpoint and its
+            // bot filter answers differently per UA, so both shapes get one attempt.
+            if (posts.length === 0 && Date.now() < deadline) {
+                host.reportProgress("Reddit API unavailable - trying the public RSS feed…");
+                var rss = fetchPostsRss(posts, urlSet, deadline, sub, OAUTH_UA);
+                rssStatus = rss.status;
+                if (posts.length === 0 && !(rss.status >= 200 && rss.status < 300) && Date.now() < deadline) {
+                    var rss2 = fetchPostsRss(posts, urlSet, deadline, sub, RSS_UA);
+                    rssStatus = rss2.status;
+                }
+            }
         }
     } catch (e) {
         // fall through with whatever was collected before the failure
