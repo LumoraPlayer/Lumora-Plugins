@@ -155,7 +155,8 @@ function fetchOAuth(url, token) {
                 oauthToken = null;
                 oauthTokenExpiry = 0;
             }
-            host.log("reddit: fetchOAuth status=" + resp.status + " url=" + url.substring(0,120));
+            host.log("reddit: fetchOAuth status=" + resp.status + " url=" + url.substring(0,120)
+                + " body=" + ((resp.body || "").substring(0, 240).replace(/\s+/g, " ")));
             return null;
         }
         return resp.body;
@@ -419,7 +420,8 @@ function fetchPostsRss(posts, urlSet, deadline, sub, ua) {
         var status = (resp && resp.status) || 0;
         if (pages === 1) firstStatus = status;
         if (status < 200 || status >= 300) {
-            host.log("reddit: RSS status=" + status + " page=" + pages);
+            host.log("reddit: RSS status=" + status + " page=" + pages
+                + " body=" + ((resp.body || "").substring(0, 240).replace(/\s+/g, " ")));
             break;
         }
         var entries = parseRssEntries(resp.body || "");
