@@ -76,6 +76,13 @@ var MAX_COMMENT_429 = 10;
 // batches, never mid-request; whatever was collected when a cap is hit is still used.
 var SCAN_BUDGET_MS = 90000;
 var PASTE_BUDGET_MS = 60000;
+// Pause between subreddits. VySeTv gets this free: it scans one subreddit per page call,
+// paced by a human tapping "load more". A single discover() run bursting all four subs
+// back-to-back spends Reddit's unauthenticated feed budget in the first second - device
+// logs show the first feed attempt routed (404, dead sub) and every later one answered
+// 429. Fifteen seconds between subs lets that budget refill; the deadline checks in
+// redditScan() keep the pauses inside SCAN_BUDGET_MS.
+var SUBREDDIT_PAUSE_MS = 15000;
 
 var PASTE_DOMAINS = ["paste.sh", "pastebin.com", "rentry.co", "justpaste.it", "controlc.com", "pastes.dev", "text.is"];
 var PASTE_URL_REGEX = new RegExp(
@@ -475,19 +482,23 @@ function redditScan() {
             if (Date.now() >= deadline) break;
             var sub = SUBREDDITS[s];
             if (s > 0) host.log("reddit: trying fallback subreddit r/" + sub);
-            var token = getOAuthToken();
-            if (token) fetchPostsOAuth(token, posts, urlSet, deadline, sub);
-            // VySeTv's per-subreddit sequence, in one discover() run: OAuth listing once
-            // (cached token, dropped on 401/403), then the public Atom feed once with the
-            // same UA when the listing produced nothing. Still nothing -> next subreddit,
-            // within the same scan budget. The earlier rotate-and-retry + second-feed-UA
-            // attempts are gone: on device they spent the token endpoint's budget and,
-            // via a 429 on the feed, got every fallback subreddit fail-fasted before it
-            // was ever tried.
+            // Feed first, listing second - inverted from VySeTv's order for a verified
+            // reason: on device the OAuth listing is answered with Reddit's HTML
+            // network-security block page (403, body logged by fetchOAuth) while the
+            // public feed on the same network is routed normally, and a listing attempt
+            // spends feed budget ahead of the feed. RSS-first costs the listing nothing
+            // when the feed yields posts (the loop breaks) and still tries it when the
+            // feed produces nothing. Paused between subreddits (see SUBREDDIT_PAUSE_MS).
+            var rss = fetchPostsRss(posts, urlSet, deadline, sub, OAUTH_UA);
+            rssStatus = rss.status;
             if (posts.length === 0 && Date.now() < deadline) {
-                host.reportProgress("Reddit API unavailable - trying the public RSS feed…");
-                var rss = fetchPostsRss(posts, urlSet, deadline, sub, OAUTH_UA);
-                rssStatus = rss.status;
+                var token = getOAuthToken();
+                if (token) fetchPostsOAuth(token, posts, urlSet, deadline, sub);
+            }
+            if (posts.length === 0 && s + 1 < SUBREDDITS.length &&
+                Date.now() + SUBREDDIT_PAUSE_MS < deadline && typeof host.sleep === "function") {
+                host.log("reddit: pausing " + SUBREDDIT_PAUSE_MS + "ms before r/" + SUBREDDITS[s + 1]);
+                host.sleep(SUBREDDIT_PAUSE_MS);
             }
         }
     } catch (e) {
