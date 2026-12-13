@@ -428,7 +428,7 @@ function fetchPostsRss(posts, urlSet, deadline, sub, ua) {
         if (pages === 1) firstStatus = status;
         if (status < 200 || status >= 300) {
             host.log("reddit: RSS status=" + status + " page=" + pages
-                + " body=" + ((resp.body || "").substring(0, 240).replace(/\s+/g, " ")));
+                + " body=" + ((resp.body || "").substring(0, 1200).replace(/\s+/g, " ")));
             break;
         }
         var entries = parseRssEntries(resp.body || "");
