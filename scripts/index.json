@@ -13,7 +13,7 @@
     {
       "id": "reddit.iptvscan",
       "label": "Reddit IPTV Scanner",
-      "description": "Scans r/IPTV_ZONENEW for public IPTV credential pastes and proposes working ones.",
+      "description": "Scans Reddit for public IPTV credential pastes and proposes working ones; falls back to the Cloud Vault database when Reddit yields nothing.",
       "capabilities": [
         "provider_discovery"
       ],

@@ -7,7 +7,7 @@
 PLUGIN = {
     id: "reddit.iptvscan",
     label: "Reddit IPTV Scanner",
-    description: "Scans r/IPTV_ZONENEW for public IPTV credential pastes and proposes working ones.",
+    description: "Scans Reddit for public IPTV credential pastes and proposes working ones; falls back to the Cloud Vault database when Reddit yields nothing.",
     capabilities: ["provider_discovery"],
 };
 
@@ -83,6 +83,22 @@ var PASTE_BUDGET_MS = 60000;
 // 429. Fifteen seconds between subs lets that budget refill; the deadline checks in
 // redditScan() keep the pauses inside SCAN_BUDGET_MS.
 var SUBREDDIT_PAUSE_MS = 15000;
+// Cloud Vault fallback - VySeTv's other catalog source: a maintainer-built CSV.gz of
+// host,username,password rows (plus expiry/timezone columns), republished on R2 with a
+// Backblaze mirror. VySeTv default-pages this database; here it is the fallback for when
+// Reddit yields no credentials at all - on device (Dec 2026) Reddit answers the OAuth
+// listing with its block page and the public feed with 404/429 for unauthenticated
+// clients, so a Reddit-only scan finds nothing no matter the network. The vault is
+// shuffled and capped to MAX_VAULT_DOMAINS distinct panels per run - VySeTv pages 50
+// results per call under a human's pacing, while one discover() run here is bounded by
+// the app's 5-minute budget; a rerun re-shuffles and tests a different sample.
+var VAULT_URLS = [
+    "https://pub-38f23eb5f3304328b9774fadfa233a38.r2.dev/xtreamity-plus-db.csv.gz",
+    "https://s3.us-west-004.backblazeb2.com/Xtream-STBemu/xtreamity-plus-db.csv.gz",
+];
+var VAULT_TIMEOUT_MS = 20000;
+var MAX_VAULT_DOMAINS = 120;
+var MAX_VAULT_CREDS_PER_DOMAIN = 5;
 
 var PASTE_DOMAINS = ["paste.sh", "pastebin.com", "rentry.co", "justpaste.it", "controlc.com", "pastes.dev", "text.is"];
 var PASTE_URL_REGEX = new RegExp(
@@ -517,6 +533,107 @@ function redditScan() {
         }
     }
     return { posts: posts, pasteUrls: Object.keys(urlSet), error: error };
+}
+
+// ── Cloud Vault fallback ──
+
+/** Quote-aware CSV line split (the vault quotes its expiry column, which contains a
+ *  comma); ported from VySeTv's `_parseCsvLine`. */
+function parseCsvLine(line) {
+    var res = [], sb = "", inQuotes = false;
+    for (var i = 0; i < line.length; i++) {
+        var ch = line.charAt(i);
+        if (ch === '"') {
+            if (inQuotes && line.charAt(i + 1) === '"') { sb += '"'; i++; }
+            else inQuotes = !inQuotes;
+        } else if (ch === "," && !inQuotes) {
+            res.push(sb.trim());
+            sb = "";
+        } else {
+            sb += ch;
+        }
+    }
+    res.push(sb.trim());
+    return res;
+}
+
+/** Downloads the Cloud Vault database (primary, then mirror), gunzips it host-side and
+ *  returns shuffled, domain-capped Xtream credentials in the same shape the paste
+ *  parsers produce - so the usual dedupe/probe pipeline tests them unchanged. Empty
+ *  when neither mirror answers or the host has no byte/gunzip primitives. */
+function fetchVaultCreds() {
+    var creds = [];
+    if (typeof host.httpGetBytes !== "function" || typeof host.gunzipBase64 !== "function") {
+        host.log("reddit: vault unavailable - host has no httpGetBytes/gunzipBase64");
+        return creds;
+    }
+    var junkTokens = ["type=m3u", "output=ts", "password=", "username=", "password", "username"];
+    for (var u = 0; u < VAULT_URLS.length && creds.length === 0; u++) {
+        try {
+            var resp = host.httpGetBytes(VAULT_URLS[u], { "User-Agent": OAUTH_UA }, VAULT_TIMEOUT_MS);
+            host.log("reddit: vault status=" + resp.status + " url=" + VAULT_URLS[u]);
+            if (!resp || resp.status < 200 || resp.status >= 300) continue;
+            var text = host.gunzipBase64(resp.body || "");
+            if (!text) {
+                host.log("reddit: vault gunzip failed");
+                continue;
+            }
+            var lines = text.split(/\r?\n/);
+            for (var i = 0; i < lines.length; i++) {
+                if (!lines[i]) continue;
+                var parts = parseCsvLine(lines[i]);
+                if (parts.length < 3) continue;
+                var user = cleanCred(parts[1]);
+                var pass = cleanCred(parts[2]);
+                if (user.length < 3 || pass.length < 3) continue;
+                if (user.indexOf("http") !== -1 || pass.indexOf("http") !== -1) continue;
+                var lu = user.toLowerCase(), lp = pass.toLowerCase();
+                if (lu === "play") continue;
+                var junk = false;
+                for (var j = 0; j < junkTokens.length; j++) {
+                    if (lu === junkTokens[j] || lp === junkTokens[j] || lu.indexOf(junkTokens[j]) !== -1 || lp.indexOf(junkTokens[j]) !== -1) { junk = true; break; }
+                }
+                if (junk) continue;
+                if (lp.slice(-4) === ".php" || lp.slice(-3) === ".ts" || lp.slice(-4) === ".m3u" || lp.slice(-5) === ".m3u8" || lp.slice(-4) === ".mp4") continue;
+                if (lu.slice(-4) === ".php") continue;
+                creds.push({
+                    type: "xtream",
+                    url: cleanPortalUrl(parts[0]),
+                    username: user,
+                    password: pass,
+                    macAddress: null,
+                    expiryDate: parts[3] || null,
+                    maxConnections: null,
+                    source: "vault",
+                });
+            }
+        } catch (e) {
+            host.log("reddit: vault threw: " + (e.message || e));
+        }
+    }
+    // Shuffle (VySeTv shuffles its vault list too), then keep a bounded sample: at most
+    // MAX_VAULT_DOMAINS distinct panels, MAX_VAULT_CREDS_PER_DOMAIN logins each - the
+    // probe loop never tries more than MAX_ROUNDS logins per domain anyway.
+    for (var s = creds.length - 1; s > 0; s--) {
+        var r = Math.floor(Math.random() * (s + 1));
+        var tmp = creds[s]; creds[s] = creds[r]; creds[r] = tmp;
+    }
+    var selected = [];
+    var domainCounts = {};
+    var domainTotal = 0;
+    for (var k = 0; k < creds.length; k++) {
+        var d = domainOf(creds[k].url);
+        if (!domainCounts.hasOwnProperty(d)) {
+            if (domainTotal >= MAX_VAULT_DOMAINS) continue;
+            domainCounts[d] = 0;
+            domainTotal++;
+        }
+        if (domainCounts[d] >= MAX_VAULT_CREDS_PER_DOMAIN) continue;
+        domainCounts[d]++;
+        selected.push(creds[k]);
+    }
+    host.log("reddit: vault creds=" + creds.length + " selected=" + selected.length + " domains=" + domainTotal);
+    return selected;
 }
 
 // ── paste.sh decryption ──
@@ -993,7 +1110,7 @@ function toCandidate(result) {
     if (result.streamChecked) detailParts.push("live channel OK");
     return {
         type: cred.type,
-        label: "Reddit - " + domainOf(cred.url),
+        label: (cred.source === "vault" ? "Cloud Vault - " : "Reddit - ") + domainOf(cred.url),
         url: cred.url,
         username: cred.username,
         password: cred.password,
@@ -1015,7 +1132,9 @@ function discover(host) {
         host.log("redditscan: scan threw: " + (e.message || e));
         return "Reddit scan failed";
     }
-    if (scan.pasteUrls.length === 0) return scan.error || "No paste links found";
+    // No paste URLs is not the end of the run: post selftexts are still parsed below, and
+    // when Reddit yielded nothing at all the Cloud Vault fallback (after the parse) takes
+    // over. scan.error carries the Reddit refusal reason for the nothing-at-all return.
     host.reportProgress("Found " + scan.posts.length + " posts, " + scan.pasteUrls.length + " paste links");
 
     // Log paste URL breakdown by domain
@@ -1097,6 +1216,12 @@ function discover(host) {
         postCreds += c.length;
     }
     host.log("reddit: parsed pasteCount=" + contents.length + " pasteCreds=" + pasteCreds + " postCreds=" + postCreds + " total=" + parsed.length);
+    if (parsed.length === 0) {
+        host.reportProgress("Reddit found nothing - trying Cloud Vault…");
+        var vaultCreds = fetchVaultCreds();
+        host.log("reddit: vaultCreds=" + vaultCreds.length);
+        parsed = parsed.concat(vaultCreds);
+    }
 
     var seen = {};
     var unique = [];
@@ -1108,7 +1233,7 @@ function discover(host) {
         }
     }
     host.log("reddit: deduped from " + parsed.length + " to " + unique.length + " unique credentials");
-    if (unique.length === 0) return "No credentials found in pastes";
+    if (unique.length === 0) return scan.error || "No credentials found in pastes";
 
     // Test providers in parallel, in rounds. Each domain keeps its own ordered list of logins.
     // A round takes the next untried login from every still-unresolved domain and fires them all
